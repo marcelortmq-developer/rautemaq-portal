@@ -17,9 +17,11 @@ export default async function handler(req,res){
  const username=cleanText(b.username,40).toLowerCase();if(!/^[a-z0-9_]{2,40}$/.test(username))fail('Usuário ou senha incorretos.',401);
  const password=cleanText(b.password,128);
  const ip=req.headers['x-real-ip']||req.socket?.remoteAddress||'unknown';
- const limit=await db('rpc/portal_allow_login','POST',{p_key:digest(ip+':'+username)});if(!limit)fail('Muitas tentativas. Aguarde 15 minutos.',429);
- const [u]=await db('portal_users?username=eq.'+username);if(!u||!verify(password,u.password_hash))fail('Usuário ou senha incorretos.',401);
- const token=randomBytes(32).toString('hex');await db('portal_sessions','POST',{token_hash:digest(token),user_id:u.id,expires_at:new Date(Date.now()+86400000).toISOString()});
+ // Establish the connection with a retryable read; never retry login writes.
+ const [u]=await db('portal_users?username=eq.'+username);
+ const limit=await db('rpc/portal_allow_login','POST',{p_key:digest(ip+':'+username)},{timeoutMs:15000});if(!limit)fail('Muitas tentativas. Aguarde 15 minutos.',429);
+ if(!u||!verify(password,u.password_hash))fail('Usuário ou senha incorretos.',401);
+ const token=randomBytes(32).toString('hex');await db('portal_sessions','POST',{token_hash:digest(token),user_id:u.id,expires_at:new Date(Date.now()+86400000).toISOString()},{timeoutMs:15000});
  res.setHeader('Set-Cookie',`session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400${process.env.VERCEL?'; Secure':''}`);return res.json({user:safe(u)});
  }
  const token=(req.headers.cookie||'').match(/(?:^|;\s*)session=([a-f0-9]{64})/)?.[1];if(!token)fail('Entre para continuar.',401);
