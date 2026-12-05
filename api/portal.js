@@ -1,13 +1,15 @@
 import {randomBytes,randomUUID} from 'node:crypto';
-import {db,storage} from '../server/db.mjs';
+import {db,storage,readPortalFile} from '../server/db.mjs';
 import {hash,verify,digest,cleanText,url} from '../server/security.mjs';
 const fail=(message,status=400)=>{throw Object.assign(new Error(message),{status});};
 const safe=u=>({id:u.id,username:u.username,name:u.name,is_admin:u.is_admin,avatar:u.avatar});
 const id=v=>{if(!/^[0-9a-f-]{36}$/.test(v||''))fail('Identificador inválido.');return v;};
 const admin=u=>{if(!u.is_admin||!['vitor','marcelo'].includes(u.username))fail('Acesso exclusivo aos administradores.',403);};
 const allowed=['notes','faq','versions','tax','files','drive'];
+const clearSessionCookie=res=>res.setHeader('Set-Cookie',`session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${process.env.VERCEL?'; Secure':''}`);
 export default async function handler(req,res){
- res.setHeader('Cache-Control','no-store');
+ res.setHeader('Cache-Control','private, no-store');
+ res.setHeader('Vary','Cookie');
  try{
  const q=new URL(req.url,'http://local').searchParams,action=q.get('action')||'state',method=req.method;
  if(!['GET','POST'].includes(method))fail('Método não permitido.',405);
@@ -24,17 +26,50 @@ export default async function handler(req,res){
  const token=randomBytes(32).toString('hex');await db('portal_sessions','POST',{token_hash:digest(token),user_id:u.id,expires_at:new Date(Date.now()+86400000).toISOString()},{timeoutMs:15000});
  res.setHeader('Set-Cookie',`session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400${process.env.VERCEL?'; Secure':''}`);return res.json({user:safe(u)});
  }
- const token=(req.headers.cookie||'').match(/(?:^|;\s*)session=([a-f0-9]{64})/)?.[1];if(!token)fail('Entre para continuar.',401);
- const [session]=await db('portal_sessions?token_hash=eq.'+digest(token)+'&expires_at=gt.'+encodeURIComponent(new Date().toISOString()));if(!session)fail('Sessão expirada. Entre novamente.',401);
+ const token=(req.headers.cookie||'').match(/(?:^|;\s*)session=([a-f0-9]{64})(?=;|$)/)?.[1];if(!token)fail('Entre para continuar.',401);
+ const tokenHash=digest(token);
+ // A non-credential tag binds an open tab to its original session if a sibling tab switches accounts.
+ const sessionTag=digest('rautefaq-ui:'+token),expectedTag=req.headers['x-portal-session'];
+ if(expectedTag!==undefined&&expectedTag!==sessionTag)return res.status(401).json({code:'SESSION_CHANGED',error:'A sessão deste navegador mudou. Entre novamente.'});
+ const [session]=await db('portal_sessions?select=user_id&token_hash=eq.'+tokenHash+'&expires_at=gt.'+encodeURIComponent(new Date().toISOString()));
+ if(!session)return res.status(401).json({code:'SESSION_EXPIRED',error:'Sessão expirada. Entre novamente.'});
+ // A detached session is only a revocation notice until its original expiry. It has no principal.
+ if(session.user_id===null)return res.status(401).json({code:'SESSION_REVOKED',error:'Sessão encerrada.'});
+ if(!session.user_id)fail('Sessão inválida. Entre novamente.',401);
+ if(action==='session-status'&&method==='GET')return res.json({sessionTag});
+ if(action==='logout-all'){
+  if(method!=='POST')fail('Método não permitido.',405);
+  if(expectedTag!==sessionTag)fail('Reabra o perfil antes de encerrar as sessões.',403);
+  if(Object.keys(b).length||[...q.keys()].some(k=>k!=='action'))fail('Esta ação não aceita um usuário de destino.');
+  // One atomic update. The owner comes exclusively from the validated HttpOnly cookie.
+  const changed=await db('portal_sessions?select=user_id&user_id=eq.'+id(session.user_id)+'&expires_at=gt.'+encodeURIComponent(new Date().toISOString()),'PATCH',{user_id:null},{timeoutMs:15000});
+  if(!Array.isArray(changed)||!changed.length||!changed.every(row=>row.user_id===null))fail('Não foi possível confirmar o encerramento das sessões.',409);
+  clearSessionCookie(res);return res.json({ok:true});
+ }
+ if(action==='logout'&&method==='POST'){
+  await db('portal_sessions?token_hash=eq.'+tokenHash,'DELETE');
+  clearSessionCookie(res);return res.json({ok:true});
+ }
  const [u]=await db('portal_users?id=eq.'+session.user_id);if(!u)fail('Usuário não encontrado.',401);
  if(action==='state'&&method==='GET'){
- const [items,settings]=await Promise.all([db('portal_items?or=(kind.neq.notes,owner_id.eq.'+u.id+')&order=created_at.desc'),db('portal_settings?id=eq.1')]);return res.json({user:safe(u),items,currentTax:settings[0]?.current_tax});
+ const [items,settings]=await Promise.all([db('portal_items?or=(kind.neq.notes,owner_id.eq.'+u.id+')&order=created_at.desc'),db('portal_settings?id=eq.1')]);return res.json({user:safe(u),items,currentTax:settings[0]?.current_tax,sessionTag});
  }
  if(action==='users'&&method==='GET'){admin(u);return res.json(await db('portal_users?select=id,username,name,is_admin,avatar&order=name'));}
  if(action==='file'&&method==='GET'){
- const path=q.get('path')||'';const items=await db('portal_items?file_path=eq.'+encodeURIComponent(path));const users=await db('portal_users?avatar=eq.'+encodeURIComponent(path));
+ const path=q.get('path')||'',parts=path.split('/');
+ if(!path||parts.some(p=>!p||p==='.'||p==='..'||/[\\\u0000-\u001f]/u.test(p)))fail('Arquivo não encontrado.',404);
+ const items=await db('portal_items?select=kind,owner_id&file_path=eq.'+encodeURIComponent(path));const users=await db('portal_users?select=id&avatar=eq.'+encodeURIComponent(path));
  if(!items.some(i=>i.kind!=='notes'||i.owner_id===u.id)&&!users.length)fail('Arquivo não encontrado.',404);
- const signed=await storage('object/sign/portal/'+path,'POST',JSON.stringify({expiresIn:60}));return res.redirect(302,process.env.SUPABASE_URL+'/storage/v1'+signed.signedURL);
+ // Keep the storage credential server-side. Every subsequent download must pass the session gate.
+ const file=await readPortalFile(parts);
+ const type=(file.headers.get('Content-Type')||'').split(';')[0].trim().toLowerCase();
+ const inline=['image/png','image/jpeg','image/webp'].includes(type)&&!items.some(i=>i.kind==='files');
+ const bytes=Buffer.from(await file.arrayBuffer());
+ res.setHeader('X-Content-Type-Options','nosniff');
+ res.setHeader('Content-Security-Policy',"sandbox; default-src 'none'");
+ res.setHeader('Content-Type',inline?type:'application/octet-stream');
+ res.setHeader('Content-Disposition',(inline?'inline':'attachment')+'; filename="'+parts.at(-1).replace(/[^a-zA-Z0-9._-]/g,'_')+'"');
+ return res.end(bytes);
  }
  if(method!=='POST')fail('Ação inválida.',404);
 
@@ -54,7 +89,6 @@ export default async function handler(req,res){
   return res.json({ok:true});
  }
 
- if(action==='logout'){await db('portal_sessions?token_hash=eq.'+digest(token),'DELETE');res.setHeader('Set-Cookie','session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');return res.json({ok:true});}
  if(action==='user-save'){
  admin(u);const username=cleanText(b.username,40).toLowerCase(),name=cleanText(b.name,100);if(!/^[a-z0-9_]{2,40}$/.test(username)||!name)fail('Nome ou usuário inválido.');
  let old;if(b.id){[old]=await db('portal_users?id=eq.'+id(b.id));if(!old)fail('Usuário não encontrado.',404);if(old.is_admin&&username!==old.username)fail('O login dos administradores é fixo.');}

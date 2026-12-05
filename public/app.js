@@ -1,3 +1,4 @@
+import {createSessionGuard} from './session-guard.js';
 
 function themeButton(){
  const dark=document.documentElement.dataset.theme==='dark';
@@ -23,20 +24,31 @@ function normalizeLink(v){
 }
 const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const paths={expand:'M8 3H3v5 M16 3h5v5 M3 16v5h5 M21 16v5h-5',home:'M3 10 12 3l9 7v11h-6v-7H9v7H3z',notes:'M4 3h16v12l-6 6H4z M14 21v-6h6',faq:'M9 8a3 3 0 0 1 6 0c0 2-3 2-3 5 M12 17h.01 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0',versions:'M12 3v12m-5-5 5 5 5-5 M4 16v5h16v-5',tax:'M3 4h18v16H3z M3 9h18 M8 9v11 M15 9v11',files:'M3 7V4h6l3 3h9v13H3z',users:'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M13 3a4 4 0 0 1 0 8 M22 21v-2a4 4 0 0 0-3-4 M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0',plus:'M12 5v14 M5 12h14',search:'M21 21l-5-5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',copy:'M8 8h13v13H8z M16 8V3H3v13h5',edit:'m15 4 5 5 M3 21l5-1L21 7l-5-5L3 15z',trash:'M3 6h18 M5 6l1 15h12l1-15 M9 6V3h6v3',out:'M9 4H3v16h6 M9 12h12m-5-5 5 5-5 5',arrow:'M5 12h14m-5-5 5 5-5 5',lock:'M5 10h14v11H5z M8 10V6a4 4 0 0 1 8 0v4',menu:'M4 6h16 M4 12h16 M4 18h16',link:'m9 15 6-6 M8 17l-2 2a4 4 0 0 1-6-6l5-5 M16 7l2-2a4 4 0 0 1 6 6l-5 5'};
+paths.devices='M3 4h14v11H3z M6 19h8 M10 15v4 M16 9h6v12h-6z M18.5 18.5h1';
 const icon=n=>`<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[n]||paths.files}"/></svg>`;
 let state={items:[]},page='home',query='',users=[],demo=false;
 const labels={home:'Visão geral',notes:'Minhas anotações',faq:'Base de conhecimento',versions:'Versões do sistema',tax:'Tabelas fiscais',files:'Instalação',users:'Usuários'};
 const fileUrl=p=>'/api/portal?action=file&path='+encodeURIComponent(p);
 function toast(text){$('#toast').textContent=text;$('#toast').classList.add('show');setTimeout(()=>$('#toast').classList.remove('show'),4000);}
-async function api(action,data){if(demo)throw Error('A prévia é somente leitura. Conecte o Supabase para salvar.');const r=await fetch('/api/portal?action='+action,{method:data?'POST':'GET',headers:data?{'Content-Type':'application/json'}:{},body:data?JSON.stringify(data):undefined});const out=await r.json();if(!r.ok){if(r.status===401&&action!=='login'){state={items:[]};login();}throw Error(out.error);}return out;}
-async function refresh(){state=await api('state');render();}
-function login(){ $('#app').innerHTML=`<main class="login-page"><div class="login-card"><section class="login-form"><div class="login-theme">${themeButton()}</div><img class="logo" src="/logo.png" alt="Rautemaq"><div class="login-title"><span class="eyebrow">CENTRAL TÉCNICA</span><h1>Bom ter você<br>por aqui.</h1><p>Seu próximo atendimento começa aqui.</p></div><form id="login"><label>Usuário<div class="input-icon">${icon('users')}<input name="username" autocomplete="username" placeholder="Seu usuário" required maxlength="40"></div></label><label>Senha<div class="input-icon">${icon('lock')}<input name="password" type="password" autocomplete="current-password" placeholder="Sua senha" required maxlength="128"><button type="button" id="show-pass" class="text-button">Mostrar</button></div></label><p id="login-error" class="error" role="alert"></p><button class="primary full">Entrar ${icon('arrow')}</button></form><button class="preview-link" id="preview">Explorar prévia visual</button><small>Acesso exclusivo à equipe Rautemaq.</small></section><section class="login-art"><div class="orb orb-one"></div><div class="orb orb-two"></div><div class="art-top">RAUTEMAQ <span>CONEXÃO COM A SOLUÇÃO</span></div><div class="art-copy"><span class="pill">Feito para a nossa equipe</span><h2>Conhecimento<br>que conecta.<br><em>Suporte que resolve.</em></h2><p>Respostas, ferramentas e informações.<br>Tudo no mesmo lugar.</p></div><div class="art-bottom">CENTRAL DE SUPORTE INTERNO <span>01 — 06</span></div></section></div></main>`;
+const guard=createSessionGuard(reason=>{
+ noteBoardObserver?.disconnect();noteBoardObserver=null;organizingNotes=false;
+ state={items:[]};users=[];page='home';query='';demo=false;
+ const confirmation=$('#logout-confirm');if(confirmation?.open)confirmation.close();confirmation?.remove();
+ const editor=$('#editor');if(editor.open)editor.close();editor.replaceChildren();editor.classList.remove('note-view');
+ document.body.style.overflow='';$('#toast').replaceChildren();$('#toast').classList.remove('show');
+ login(reason);
+});
+async function api(action,data){if(demo)throw Error('A prévia é somente leitura. Conecte o Supabase para salvar.');return guard.request(action,data);}
+async function refresh(){const next=await api('state');guard.activate(next.sessionTag);state=next;render();}
+function login(reason=''){
+ const notice=reason==='all'?'<section class="session-notice" role="status"><strong>Sessão encerrada</strong><p>Sua conta foi desconectada deste dispositivo por uma solicitação de encerramento de todas as sessões. Entre novamente para continuar.</p></section>':'';
+ $('#app').innerHTML=`<main class="login-page"><div class="login-card"><section class="login-form"><div class="login-theme">${themeButton()}</div><img class="logo" src="/logo.png" alt="Rautemaq"><div class="login-title"><span class="eyebrow">CENTRAL TÉCNICA</span><h1>Bom ter você<br>por aqui.</h1><p>Seu próximo atendimento começa aqui.</p></div>${notice}<form id="login"><label>Usuário<div class="input-icon">${icon('users')}<input name="username" autocomplete="username" placeholder="Seu usuário" required maxlength="40"></div></label><label>Senha<div class="input-icon">${icon('lock')}<input name="password" type="password" autocomplete="current-password" placeholder="Sua senha" required maxlength="128"><button type="button" id="show-pass" class="text-button">Mostrar</button></div></label><p id="login-error" class="error" role="alert"></p><button class="primary full">Entrar ${icon('arrow')}</button></form><button class="preview-link" id="preview">Explorar prévia visual</button><small>Acesso exclusivo à equipe Rautemaq.</small></section><section class="login-art"><div class="orb orb-one"></div><div class="orb orb-two"></div><div class="art-top">RAUTEMAQ <span>CONEXÃO COM A SOLUÇÃO</span></div><div class="art-copy"><span class="pill">Feito para a nossa equipe</span><h2>Conhecimento<br>que conecta.<br><em>Suporte que resolve.</em></h2><p>Respostas, ferramentas e informações.<br>Tudo no mesmo lugar.</p></div><div class="art-bottom">CENTRAL DE SUPORTE INTERNO <span>01 — 06</span></div></section></div></main>`;
  $('#show-pass').onclick=()=>{const i=$('[name=password]');i.type=i.type==='password'?'text':'password';$('#show-pass').textContent=i.type==='password'?'Mostrar':'Ocultar';};
  $('#login').onsubmit=async e=>{e.preventDefault();const button=e.target.querySelector('button.primary');button.disabled=true;try{await api('login',Object.fromEntries(new FormData(e.target)));await refresh();}catch(err){$('#login-error').textContent=err.message;}finally{button.disabled=false;}};
  $('#preview').onclick=()=>{demo=true;state={user:{name:'Vitor',username:'vitor',is_admin:true},items:[{id:'demo1',kind:'notes',title:'Meu primeiro lembrete',content:'Guarde aqui comandos e informações do seu dia a dia. Suas anotações serão visíveis somente para você.',color:'lime'},{id:'demo2',kind:'notes',title:'Comandos sempre à mão',content:'Use o botão de copiar para levar o conteúdo direto para a área de transferência.',color:'yellow'}]};render();};
 }
 function render(){noteBoardObserver?.disconnect();const u=state.user;$('#app').innerHTML=`<div class="workspace"><aside><div class="brand"><img src="/logo.png" alt="Rautemaq"></div><span class="side-caption">CENTRAL TÉCNICA</span><nav>${Object.entries(labels).filter(([k])=>k!=='users'||u.is_admin).map(([k,v])=>`<button data-page="${k}" class="nav-item ${page===k?'active':''}">${icon(k)}<span>${v}</span>${page===k?'<i></i>':''}</button>`).join('')}</nav><div class="side-footer"><div class="side-help">Uma equipe.<br><strong>Muitas soluções.</strong></div><button class="profile" id="profile">${u.avatar?`<img src="${fileUrl(u.avatar)}" alt="Foto do perfil">`:`<span class="avatar">${esc(u.name[0])}</span>`}<span><strong>${esc(u.name)}</strong><small>${u.is_admin?'Administrador':'Técnico'}</small></span>${icon('edit')}</button><button class="logout" id="logout">${icon('out')} Sair</button></div></aside><div class="main-wrap"><header><button class="icon-btn mobile-menu" aria-label="Abrir menu">${icon('menu')}</button><div class="breadcrumb">Central técnica <span>/</span> <strong>${labels[page]}</strong></div><div class="header-right">${themeButton()}<span class="internal">USO INTERNO</span><span class="mini-avatar">${esc(u.name[0])}</span></div></header>${demo?'<div class="demo-banner">Prévia visual • Os exemplos não são dados reais e as alterações estão desativadas.</div>':''}<main id="content"></main><footer>Rautemaq <span>Central de suporte · v1.0.0</span></footer></div></div>`;drawContent();
- document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>navigate(b.dataset.page));$('.mobile-menu').onclick=()=>$('aside').classList.toggle('open');$('#logout').onclick=async()=>{try{if(!demo)await api('logout',{});demo=false;state={items:[]};page='home';login();}catch(e){toast(e.message);}};$('#profile').onclick=profile;
+ document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>navigate(b.dataset.page));$('.mobile-menu').onclick=()=>$('aside').classList.toggle('open');$('#logout').onclick=e=>signOut(false,e.currentTarget,toast);$('#profile').onclick=profile;
 }
 async function navigate(p){page=p;query='';if(p==='users'){try{users=demo?[state.user]:await api('users');}catch(e){toast(e.message);return;}}render();}
 const count=k=>state.items.filter(i=>i.kind===k).length;
@@ -85,7 +97,48 @@ async function upload(f,kind){if(f.size>2097152)throw Error('Selecione um arquiv
 function detail(i){modal(`<span class="eyebrow">${i.kind==='tax'?'TABELA INTERESTADUAL':'RESOLUTIVA'}</span><h2>${esc(i.title)}</h2>${i.file_path?`<a href="${fileUrl(i.file_path)}" target="_blank" rel="noopener noreferrer"><img class="detail-image" src="${fileUrl(i.file_path)}" alt="${esc(i.title)}"></a>`:''}<p class="detail-text">${esc(i.content)}</p>`);}
 function confirmDelete(id,user=false){modal(`<h2>Excluir ${user?'usuário':'registro'}?</h2><p>${user?'O acesso e as notas desse usuário serão removidos.':'Esta ação não pode ser desfeita.'}</p><button class="danger" id="confirm-delete">Sim, excluir</button>`);$('#confirm-delete').onclick=async()=>{try{await api(user?'user-delete':'delete',{id});$('#editor').close();if(user)await navigate('users');else await refresh();toast('Excluído.');}catch(e){toast(e.message);}};}
 function editUser(u={}){modal(`<h2>${u.id?'Editar':'Novo'} usuário</h2><form id="user-form">${field('Nome','name',u.name)}${field('Usuário','username',u.username)}${field(u.id?'Nova senha (deixe vazio para manter)':'Senha','password','','password',!u.id)}<small>Somente Vitor e Marcelo têm permissão de administrador.</small><p class="error" role="alert"></p><button class="primary full">Salvar usuário</button></form>`);$('#user-form').onsubmit=async e=>{e.preventDefault();try{await api('user-save',{...Object.fromEntries(new FormData(e.target)),id:u.id});$('#editor').close();await navigate('users');toast('Usuário salvo.');}catch(err){e.target.querySelector('.error').textContent=err.message;}};}
-function profile(){modal(`<h2>Sua foto de perfil</h2><p>Escolha uma imagem PNG, JPG ou WebP de até 2 MB.</p><form id="avatar-form"><label>Foto<input type="file" name="photo" accept="image/png,image/jpeg,image/webp" required></label><p class="error" role="alert"></p><button class="primary full">Salvar foto</button></form>`);$('#avatar-form').onsubmit=async e=>{e.preventDefault();try{await upload(e.target.photo.files[0],'avatar');$('#editor').close();await refresh();toast('Foto atualizada.');}catch(err){e.target.querySelector('.error').textContent=err.message;}};}
+function profile(){
+ modal(`<h2>Sua foto de perfil</h2><p>Escolha uma imagem PNG, JPG ou WebP de até 2 MB.</p><form id="avatar-form"><label>Foto<input type="file" name="photo" accept="image/png,image/jpeg,image/webp" required></label><p class="error" role="alert"></p><button class="primary full">Salvar foto</button></form>
+ <section class="profile-sessions" aria-labelledby="sessions-heading"><h3 id="sessions-heading">Sessões da conta</h3>
+ <div class="session-actions"><button type="button" class="secondary" id="profile-logout">${icon('out')} Sair</button>
+ <button type="button" class="secondary" id="profile-logout-all" ${demo?'disabled':''}>${icon('devices')} Sair de todos os dispositivos</button></div>
+ <p id="session-action-error" class="error" role="alert"></p></section>`);
+ $('#avatar-form').onsubmit=async e=>{e.preventDefault();try{await upload(e.target.photo.files[0],'avatar');$('#editor').close();await refresh();toast('Foto atualizada.');}catch(err){e.target.querySelector('.error').textContent=err.message;}};
+ $('#profile-logout').onclick=e=>signOut(false,e.currentTarget,msg=>{$('#session-action-error').textContent=msg;});
+ $('#profile-logout-all').onclick=confirmSignOutAll;
+}
+
+let signingOut=false;
+async function signOut(all,button,onError){
+ if(signingOut)return;
+ if(demo){if(!all)guard.end('local');return;}
+ const initialTag=state.sessionTag;
+ if(!initialTag)return;
+ signingOut=true;button.disabled=true;
+ try{
+  const result=await api(all?'logout-all':'logout',{});
+  if(result?.ok!==true)throw Error('Operação não confirmada.');
+  guard.end(all?'all':'local',true);
+ }catch{
+  if(button.isConnected&&initialTag===state.sessionTag)onError(all?'Não foi possível confirmar o encerramento de todas as sessões. Verifique a conexão e tente novamente.':'Não foi possível confirmar a saída deste dispositivo. Tente novamente.');
+ }finally{signingOut=false;button.disabled=false;}
+}
+function confirmSignOutAll(){
+ if(demo||!state.sessionTag||$('#logout-confirm'))return;
+ const dialog=document.createElement('dialog');dialog.id='logout-confirm';
+ dialog.setAttribute('aria-labelledby','logout-confirm-title');dialog.setAttribute('aria-describedby','logout-confirm-description');
+ dialog.innerHTML=`<h2 id="logout-confirm-title">Sair de todos os dispositivos?</h2>
+ <div id="logout-confirm-description"><p>Todas as sessões vinculadas à sua conta serão encerradas, incluindo a sessão deste dispositivo. Você precisará entrar novamente para acessar o Rautefaq.</p>
+ <p>As sessões dos demais usuários não serão afetadas.</p></div><p class="error" role="alert"></p>
+ <div class="session-actions"><button type="button" class="secondary" id="cancel-signout" autofocus>Cancelar</button>
+ <button type="button" class="danger" id="apply-signout">${icon('devices')} Sair de todos os dispositivos</button></div>`;
+ document.body.append(dialog);
+ const cancel=dialog.querySelector('#cancel-signout'),apply=dialog.querySelector('#apply-signout'),error=dialog.querySelector('[role=alert]');
+ cancel.onclick=()=>dialog.close();dialog.addEventListener('cancel',e=>{if(signingOut)e.preventDefault();});
+ dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+ apply.onclick=async()=>{cancel.disabled=true;error.textContent='';await signOut(true,apply,msg=>{error.textContent=msg;});cancel.disabled=false;};
+ dialog.showModal();cancel.focus();
+}
 
 const legacyColors={lime:'#e9f0d8',yellow:'#fbf1cf',blue:'#e2eff7',pink:'#f6e3e9'};
 const hexColor=v=>/^#[0-9a-f]{6}$/i.test(v||'');
@@ -221,4 +274,4 @@ function initNoteBoard(rows,readOnly=false){
  if(query)indicate('Limpe a busca para organizar todas as anotações.');else if(demo)indicate('A organização requer uma sessão autenticada.');else indicate('Ative a organização para mover e redimensionar. Layout independente no celular.');
 }
 
-try{state=await api('state');render();}catch{login();}
+try{await refresh();}catch{if(!$('#login'))login();}

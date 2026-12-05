@@ -133,3 +133,14 @@ aside{overflow-y:auto}input[type=file]{font-size:14px}.note-top{font-size:12px;l
 .board-tools[hidden]{display:none}
 
 .board-tools button[hidden]{display:none}
+
+.profile-sessions{margin-top:24px;padding-top:16px;border-top:1px solid var(--border)}
+.profile-sessions h3{margin:0 0 12px}
+.session-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.session-actions button{white-space:normal}
+.session-actions svg{width:18px;height:18px;flex-shrink:0}
+#logout-confirm-description p{margin:0 0 14px;color:var(--muted)}
+.session-notice{margin:0 0 20px;padding:12px 14px;border:1px solid var(--border);border-radius:9px;color:inherit}
+.session-notice p{margin:4px 0 0;color:var(--muted);font-size:14px}
+html[data-session-locked] :is(#app,#editor,#toast,#logout-confirm){visibility:hidden!important}
+#session-lock::backdrop{background:var(--bg,var(--light-bg,#E9EDF0))}

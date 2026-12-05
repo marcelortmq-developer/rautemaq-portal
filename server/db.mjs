@@ -37,3 +37,12 @@ export async function storage(path,method,body,contentType='application/json'){
  const r=await fetch(process.env.SUPABASE_URL+'/storage/v1/'+path,{method,headers:{apikey:key,Authorization:'Bearer '+key,'Content-Type':contentType},body});
  if(!r.ok)throw new Error('Não foi possível acessar o arquivo.');return r.json();
 }
+export async function readPortalFile(parts){
+ const key=process.env.SUPABASE_SERVICE_ROLE_KEY;
+ const resource=parts.map(encodeURIComponent).join('/');
+ const r=await fetch(process.env.SUPABASE_URL+'/storage/v1/object/authenticated/portal/'+resource,{
+  headers:{apikey:key,Authorization:'Bearer '+key},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)
+ });
+ if(!r.ok){await r.body?.cancel();throw Object.assign(new Error('Não foi possível abrir o arquivo.'),{status:r.status===404?404:502});}
+ return r;
+}
