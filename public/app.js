@@ -44,7 +44,28 @@ function login(reason=''){
  const notice=reason==='all'?'<section class="session-notice" role="status"><strong>Sessão encerrada</strong><p>Sua conta foi desconectada deste dispositivo por uma solicitação de encerramento de todas as sessões. Entre novamente para continuar.</p></section>':'';
  $('#app').innerHTML=`<main class="login-page"><div class="login-card"><section class="login-form"><div class="login-theme">${themeButton()}</div><img class="logo" src="/logo.png" alt="Rautemaq"><div class="login-title"><span class="eyebrow">CENTRAL TÉCNICA</span><h1>Bom ter você<br>por aqui.</h1><p>Seu próximo atendimento começa aqui.</p></div>${notice}<form id="login"><label>Usuário<div class="input-icon">${icon('users')}<input name="username" autocomplete="username" placeholder="Seu usuário" required maxlength="40"></div></label><label>Senha<div class="input-icon">${icon('lock')}<input name="password" type="password" autocomplete="current-password" placeholder="Sua senha" required maxlength="128"><button type="button" id="show-pass" class="text-button">Mostrar</button></div></label><p id="login-error" class="error" role="alert"></p><button class="primary full">Entrar ${icon('arrow')}</button></form><button class="preview-link" id="preview">Explorar prévia visual</button><small>Acesso exclusivo à equipe Rautemaq.</small></section><section class="login-art"><div class="orb orb-one"></div><div class="orb orb-two"></div><div class="art-top">RAUTEMAQ <span>CONEXÃO COM A SOLUÇÃO</span></div><div class="art-copy"><span class="pill">Feito para a nossa equipe</span><h2>Conhecimento<br>que conecta.<br><em>Suporte que resolve.</em></h2><p>Respostas, ferramentas e informações.<br>Tudo no mesmo lugar.</p></div><div class="art-bottom">CENTRAL DE SUPORTE INTERNO <span>01 — 06</span></div></section></div></main>`;
  $('#show-pass').onclick=()=>{const i=$('[name=password]');i.type=i.type==='password'?'text':'password';$('#show-pass').textContent=i.type==='password'?'Mostrar':'Ocultar';};
- $('#login').onsubmit=async e=>{e.preventDefault();const button=e.target.querySelector('button.primary');button.disabled=true;try{await api('login',Object.fromEntries(new FormData(e.target)));await refresh();}catch(err){$('#login-error').textContent=err.message;}finally{button.disabled=false;}};
+ const form=$('#login'),message=$('#login-error'),check=document.createElement('button');
+ check.type='button';check.className='text-button';check.textContent='Verificar conexão';
+ check.onclick=async()=>{
+  check.disabled=true;
+  try{
+   const reply=await fetch('/api/portal?action=availability',{credentials:'omit',cache:'no-store'});
+   const available=reply.ok&&(await reply.json()).available===true;
+   if(!check.isConnected)return;
+   message.classList.toggle('error',!available);
+   message.textContent=available?'O serviço de dados voltou a responder. Clique em Entrar.':'O serviço de dados ainda não respondeu. Aguarde alguns instantes antes de tentar novamente.';
+   if(available){check.remove();form.querySelector('button.primary').focus();}
+  }catch{if(check.isConnected)message.textContent='Não foi possível verificar a conexão. Tente novamente em instantes.';}
+  finally{check.disabled=false;}
+ };
+ form.onsubmit=async e=>{
+  e.preventDefault();const button=form.querySelector('button.primary');button.disabled=true;
+  check.remove();message.classList.add('error');message.textContent='';
+  try{await api('login',Object.fromEntries(new FormData(form)));await refresh();}
+  catch(err){if(form.isConnected){message.textContent=err.message;if(err.code==='DATA_UNAVAILABLE')message.after(check);}
+   else {const current=$('#login-error');if(current)current.textContent=err.message;}}
+  finally{button.disabled=false;}
+ };
  $('#preview').onclick=()=>{demo=true;state={user:{name:'Vitor',username:'vitor',is_admin:true},items:[{id:'demo1',kind:'notes',title:'Meu primeiro lembrete',content:'Guarde aqui comandos e informações do seu dia a dia. Suas anotações serão visíveis somente para você.',color:'lime'},{id:'demo2',kind:'notes',title:'Comandos sempre à mão',content:'Use o botão de copiar para levar o conteúdo direto para a área de transferência.',color:'yellow'}]};render();};
 }
 function render(){noteBoardObserver?.disconnect();const u=state.user;$('#app').innerHTML=`<div class="workspace"><aside><div class="brand"><img src="/logo.png" alt="Rautemaq"></div><span class="side-caption">CENTRAL TÉCNICA</span><nav>${Object.entries(labels).filter(([k])=>k!=='users'||u.is_admin).map(([k,v])=>`<button data-page="${k}" class="nav-item ${page===k?'active':''}">${icon(k)}<span>${v}</span>${page===k?'<i></i>':''}</button>`).join('')}</nav><div class="side-footer"><div class="side-help">Uma equipe.<br><strong>Muitas soluções.</strong></div><button class="profile" id="profile">${u.avatar?`<img src="${fileUrl(u.avatar)}" alt="Foto do perfil">`:`<span class="avatar">${esc(u.name[0])}</span>`}<span><strong>${esc(u.name)}</strong><small>${u.is_admin?'Administrador':'Técnico'}</small></span>${icon('edit')}</button><button class="logout" id="logout">${icon('out')} Sair</button></div></aside><div class="main-wrap"><header><button class="icon-btn mobile-menu" aria-label="Abrir menu">${icon('menu')}</button><div class="breadcrumb">Central técnica <span>/</span> <strong>${labels[page]}</strong></div><div class="header-right">${themeButton()}<span class="internal">USO INTERNO</span><span class="mini-avatar">${esc(u.name[0])}</span></div></header>${demo?'<div class="demo-banner">Prévia visual • Os exemplos não são dados reais e as alterações estão desativadas.</div>':''}<main id="content"></main><footer>Rautemaq <span>Central de suporte · v1.0.0</span></footer></div></div>`;drawContent();

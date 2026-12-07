@@ -1,5 +1,5 @@
 import {randomBytes,randomUUID} from 'node:crypto';
-import {db,storage,readPortalFile} from '../server/db.mjs';
+import {db,storage,readPortalFile,loginDataAvailable} from '../server/db.mjs';
 import {hash,verify,digest,cleanText,url} from '../server/security.mjs';
 const fail=(message,status=400)=>{throw Object.assign(new Error(message),{status});};
 const safe=u=>({id:u.id,username:u.username,name:u.name,is_admin:u.is_admin,avatar:u.avatar});
@@ -15,6 +15,12 @@ export default async function handler(req,res){
  if(!['GET','POST'].includes(method))fail('Método não permitido.',405);
  if(method==='POST'&&req.headers.origin&&new URL(req.headers.origin).host!==req.headers.host)fail('Origem inválida.',403);
  const b=req.body||{};
+ if(action==='availability'){
+  if(method!=='GET')fail('Método não permitido.',405);
+  const available=await loginDataAvailable();
+  if(!available)res.setHeader('Retry-After','15');
+  return res.status(available?200:503).json({available});
+ }
  if(action==='login'&&method==='POST'){
  const username=cleanText(b.username,40).toLowerCase();if(!/^[a-z0-9_]{2,40}$/.test(username))fail('Usuário ou senha incorretos.',401);
  const password=cleanText(b.password,128);
@@ -113,5 +119,11 @@ export default async function handler(req,res){
  if(action==='delete'){const [item]=await db('portal_items?id=eq.'+id(b.id));if(!item||(item.kind==='notes'&&item.owner_id!==u.id))fail('Registro não encontrado.',404);await db('portal_items?id=eq.'+item.id,'DELETE');return res.json({ok:true});}
  if(action==='tax-current'){const [item]=await db('portal_items?id=eq.'+id(b.id)+'&kind=eq.tax');if(!item)fail('Tabela não encontrada.',404);await db('portal_settings?id=eq.1','PATCH',{current_tax:item.id});return res.json({ok:true});}
  fail('Ação não encontrada.',404);
- }catch(e){res.status(e.status||500).json({error:e.status?e.message:'Não foi possível concluir a operação. Tente novamente em instantes. Se o problema persistir, contate o administrador.'});}
+ }catch(e){
+  if(e.code==='DATA_UNAVAILABLE'){
+   res.setHeader('Retry-After','15');
+   return res.status(503).json({error:e.message,code:e.code});
+  }
+  res.status(e.status||500).json({error:e.status?e.message:'Não foi possível concluir a operação. Tente novamente em instantes. Se o problema persistir, contate o administrador.'});
+ }
 }

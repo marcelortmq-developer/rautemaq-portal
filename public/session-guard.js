@@ -60,7 +60,7 @@ export function createSessionGuard(onEnd){
    const revoked=out?.code==='SESSION_REVOKED';
    end(revoked?'all':out?.code==='SESSION_CHANGED'?'changed':'expired',revoked);
   }
-  if(!response.ok||out===null)throw Error(out?.error||'Não foi possível concluir a solicitação. Tente novamente.');
+  if(!response.ok||out===null)throw Object.assign(new Error(out?.error||'Não foi possível concluir a solicitação. Tente novamente.'),{code:out?.code});
   return out;
  }
  function activate(next){

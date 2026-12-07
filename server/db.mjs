@@ -1,12 +1,15 @@
 const temporaryStatuses=new Set([502,503,504,520,521,522,523,524,544]);
-const unavailable=()=>Object.assign(new Error('O serviço está temporariamente indisponível. Aguarde alguns instantes e tente novamente.'),{status:503});
+const tlsStatuses=new Set([525,526]);
+const unavailable=(tls=false)=>Object.assign(new Error(tls
+ ?'O portal não conseguiu estabelecer uma conexão segura com o serviço de dados. Aguarde alguns instantes e tente novamente.'
+ :'O serviço de dados está temporariamente indisponível. Aguarde alguns instantes e tente novamente.'),{status:503,code:'DATA_UNAVAILABLE'});
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 
-export async function db(path,method='GET',body,{timeoutMs=5000}={}){
+export async function db(path,method='GET',body,{timeoutMs=5000,retryReads=true}={}){
  const base=process.env.SUPABASE_URL,key=process.env.SUPABASE_SERVICE_ROLE_KEY;
  if(!base||!key)throw Object.assign(new Error('O serviço não está configurado. Contate o administrador.'),{status:503});
  // Only retry reads: a failed response does not mean a write was not committed.
- const attempts=method==='GET'?3:1;
+ const attempts=method==='GET'&&retryReads?3:1;
  for(let attempt=0;attempt<attempts;attempt++){
   let r;
   try{
@@ -18,10 +21,11 @@ export async function db(path,method='GET',body,{timeoutMs=5000}={}){
   }
   if(!r.ok){
    console.error('Database request failed',{status:r.status,method,resource:path.split('?')[0],attempt:attempt+1});
-   const temporary=temporaryStatuses.has(r.status);
+   const tls=tlsStatuses.has(r.status),temporary=tls||temporaryStatuses.has(r.status);
    await r.body?.cancel();
-   if(temporary&&attempt+1<attempts){await delay(250*2**attempt);continue;}
-   if(temporary)throw unavailable();
+   // A brief edge failure may clear on one new read. Never relax TLS or replay a write.
+   if(temporary&&attempt+1<attempts&&(!tls||attempt===0)){await delay(250*2**attempt);continue;}
+   if(temporary)throw unavailable(tls);
    throw new Error('Não foi possível salvar ou carregar os dados.');
   }
   try{return r.status===204?null:await r.json();}
@@ -31,6 +35,18 @@ export async function db(path,method='GET',body,{timeoutMs=5000}={}){
    throw unavailable();
   }
  }
+}
+
+let availability;
+export function loginDataAvailable(){
+ // Test the same API and table as login, without selecting a single user or accepting input.
+ // Concurrent checks share one read; successes and failures are kept briefly per instance.
+ if(!availability||Date.now()>=availability.until){
+  const result=db('portal_users?select=id&limit=0','GET',undefined,{retryReads:false})
+   .then(rows=>Array.isArray(rows)&&rows.length===0,()=>false);
+  availability={until:Date.now()+15000,result};
+ }
+ return availability.result;
 }
 export async function storage(path,method,body,contentType='application/json'){
  const key=process.env.SUPABASE_SERVICE_ROLE_KEY;
