@@ -30,7 +30,11 @@ A prévia visual disponível na tela inicial contém apenas exemplos. Para utili
 No perfil, **Sair** encerra apenas a sessão deste navegador. **Sair de todos os dispositivos**
 pede confirmação e encerra também as outras sessões da mesma conta. O backend valida o cookie
 antes de cada operação protegida, inclusive downloads. As abas visíveis conferem a sessão a cada
-45 segundos e ao voltar ao portal. Sem conexão, a interface fica bloqueada até a revalidação.
+45 segundos. Ao voltar de outra aba com a sessão confirmada recentemente, a conferência acontece
+em segundo plano, sem interromper a leitura ou a edição. Se a última confirmação tem 45 segundos
+ou mais, ao restaurar a página pelo histórico ou ao recuperar a conexão, o conteúdo fica protegido
+até a resposta do servidor. Se a verificação falhar ou demorar mais de 18 segundos, é possível
+tentar novamente sem recarregar a página.
 
 Não é necessária uma migração. Em um único UPDATE, o servidor remove o vínculo
 (`portal_sessions.user_id`) das sessões ativas da conta autenticada. Uma linha sem usuário

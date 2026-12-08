@@ -1,20 +1,26 @@
 // The HttpOnly cookie is the credential. The tab tag only detects a change of session.
 const intervalMs=45000, signalKey='rautefaq:session-ended';
+const checkTimeoutMs=18000, retryMs=15000, focusCooldownMs=2500;
 
 export function createSessionGuard(onEnd){
- let tag=null, epoch=0, timer=null, checking=null, lastCheck=0;
+ let tag=null, epoch=0, timer=null, checking=null, lastCheck=0, needsProof=false, pageAway=false;
+ const visible=()=>!pageAway&&!document.hidden;
  const lock=document.createElement('dialog');
  lock.id='session-lock';
  lock.setAttribute('aria-labelledby','session-lock-title');
  lock.innerHTML='<h2 id="session-lock-title">Verificando sua sessão</h2><p role="status"></p><button type="button" class="secondary">Tentar novamente</button>';
  document.body.append(lock);
- const retry=lock.querySelector('button'), status=lock.querySelector('[role=status]');
+ const retry=lock.querySelector('button'), status=lock.querySelector('[role=status]'), title=lock.querySelector('h2');
  lock.addEventListener('cancel',e=>e.preventDefault());
- retry.onclick=()=>check(true);
+ retry.onclick=()=>check();
 
- function cover(message){
-  if(!tag)return;
+ function protect(){
+  needsProof=true;
   document.documentElement.setAttribute('data-session-locked','');
+ }
+ function cover(heading,message){
+  if(!tag||!visible())return;
+  title.textContent=heading;
   status.textContent=message;
   retry.disabled=!navigator.onLine||!!checking;
   if(!lock.open)lock.showModal();
@@ -23,13 +29,20 @@ export function createSessionGuard(onEnd){
   if(lock.open)lock.close();
   document.documentElement.removeAttribute('data-session-locked');
  }
- function schedule(){
+ function schedule(delay=intervalMs){
   clearTimeout(timer);
-  if(tag&&!document.hidden&&navigator.onLine)timer=setTimeout(()=>check(false),intervalMs);
+  if(tag&&visible()&&navigator.onLine)timer=setTimeout(check,delay);
+ }
+ function clearCheck(abort=false){
+  const run=checking;
+  checking=null;
+  if(!run)return;
+  clearTimeout(run.deadline);clearTimeout(run.notice);
+  if(abort)run.controller.abort();
  }
  function end(reason,notify=false){
   const oldTag=tag;
-  tag=null;epoch++;checking?.abort();checking=null;lastCheck=0;clearTimeout(timer);
+  tag=null;epoch++;clearCheck(true);lastCheck=0;needsProof=false;clearTimeout(timer);
   if(notify&&oldTag){
    // A one-shot event, scoped to tabs that displayed this exact session. No credentials or user data.
    try{localStorage.setItem(signalKey,JSON.stringify({tag:oldTag,reason}));localStorage.removeItem(signalKey);}catch{}
@@ -55,7 +68,7 @@ export function createSessionGuard(onEnd){
    body:data===undefined?undefined:JSON.stringify(data),signal
   });
   const out=await response.json().catch(()=>null);
-  if(started!==epoch)throw Error('A sessão mudou.');
+  if(started!==epoch||signal?.aborted)throw Error('A verificação da sessão foi interrompida.');
   if(response.status===401&&action!=='login'){
    const revoked=out?.code==='SESSION_REVOKED';
    end(revoked?'all':out?.code==='SESSION_CHANGED'?'changed':'expired',revoked);
@@ -65,40 +78,82 @@ export function createSessionGuard(onEnd){
  }
  function activate(next){
   if(typeof next!=='string'||!/^[a-f0-9]{64}$/.test(next))throw Error('Não foi possível validar a sessão. Reabra o portal.');
-  if(tag!==next){epoch++;checking?.abort();checking=null;}
+  if(tag!==next){epoch++;clearCheck(true);needsProof=false;}
   tag=next;lastCheck=Date.now();
-  if(document.hidden||!navigator.onLine)suspend();
-  else {uncover();schedule();}
+  if(!navigator.onLine){offline();return;}
+  if(!visible()){clearTimeout(timer);return;}
+  if(needsProof){check();return;}
+  uncover();schedule();
  }
- function suspend(){
+ function requireFreshCheck(){
   if(!tag)return;
-  checking?.abort();checking=null;clearTimeout(timer);
-  cover(navigator.onLine?'Confirme a sessão para voltar ao portal.':'Sem conexão. O conteúdo ficará bloqueado até a sessão ser validada.');
+  clearTimeout(timer);clearCheck(true);protect();
  }
- async function check(mask){
+ function offline(){
   if(!tag)return;
-  if(!navigator.onLine||document.hidden){suspend();return;}
-  if(checking)return;
-  const run=new AbortController();checking=run;
-  const deadline=setTimeout(()=>run.abort(),20000);
-  if(mask||lock.open)cover('Aguarde enquanto o portal confirma seu acesso.');
-  try{
-   const result=await request('session-status',undefined,run.signal);
+  requireFreshCheck();
+  cover('Sem conexão','O conteúdo está protegido. A sessão será verificada quando a conexão voltar.');
+ }
+ function pending(run){
+  if(!needsProof||!visible())return;
+  const show=()=>{
+   if(checking===run&&needsProof)cover('Verificando sua sessão','Aguarde enquanto o portal confirma seu acesso.');
+  };
+  // Protected content is already hidden. Avoid flashing a dialog for a fast response.
+  if(lock.open)show();
+  else if(run.notice==null)run.notice=setTimeout(()=>{run.notice=null;show();},650);
+ }
+ function failed(message){
+  protect();cover('Não foi possível confirmar sua sessão',message);schedule(retryMs);
+ }
+ async function check(){
+  if(!tag||!visible())return;
+  if(!navigator.onLine){offline();return;}
+  if(checking&&Date.now()>=checking.expires)clearCheck(true); // timers may have been frozen
+  if(checking){pending(checking);return;}
+  clearTimeout(timer);
+  const run={controller:new AbortController(),expires:Date.now()+checkTimeoutMs};
+  checking=run;
+  const expire=()=>{
    if(checking!==run)return;
+   clearCheck(true);
+   failed('O serviço demorou a responder. Você pode tentar novamente.');
+  };
+  run.deadline=setTimeout(expire,checkTimeoutMs);
+  pending(run);
+  try{
+   const result=await request('session-status',undefined,run.controller.signal);
+   if(checking!==run)return;
+   if(Date.now()>=run.expires){expire();return;}
+   clearCheck();
    if(result.sessionTag!==tag){end('changed');return;}
-   lastCheck=Date.now();uncover();
+   lastCheck=Date.now();needsProof=false;
+   if(visible())uncover();
+   schedule();
   }catch{
-   if(checking===run)cover('Não foi possível confirmar sua sessão. Verifique a conexão e tente novamente.');
-  }finally{
-   clearTimeout(deadline);
-   if(checking===run){checking=null;retry.disabled=!navigator.onLine;schedule();}
+   if(checking!==run)return; // a newer check, a canceled request or a signed-out session
+   clearCheck();
+   failed('Verifique a conexão e tente novamente sem recarregar a página.');
   }
  }
- window.addEventListener('offline',suspend);
- window.addEventListener('online',()=>check(true));
- document.addEventListener('visibilitychange',()=>document.hidden?suspend():check(true));
- window.addEventListener('focus',()=>{if(tag&&(lock.open||Date.now()-lastCheck>2500))check(false);});
- window.addEventListener('pagehide',suspend);
- window.addEventListener('pageshow',e=>{if(e.persisted)check(true);});
+ function resume(onTabReturn=false){
+  if(!tag||!visible())return;
+  if(!navigator.onLine){offline();return;}
+  const age=Date.now()-lastCheck;
+  if(age<0||age>=intervalMs)protect();
+  if(!needsProof)uncover();
+  if(needsProof||onTabReturn||checking||age>=focusCooldownMs)check();
+  else schedule(intervalMs-age);
+ }
+ window.addEventListener('offline',offline);
+ window.addEventListener('online',()=>{requireFreshCheck();resume();});
+ document.addEventListener('visibilitychange',()=>{
+  // Merely switching tabs should not open a dialog, cancel an in-flight check or steal focus.
+  if(document.hidden)clearTimeout(timer);else resume(true);
+ });
+ window.addEventListener('focus',()=>resume());
+ // A restored history snapshot must never reveal a previous account before validation.
+ window.addEventListener('pagehide',()=>{pageAway=true;requireFreshCheck();});
+ window.addEventListener('pageshow',e=>{pageAway=false;if(e.persisted&&tag){protect();resume(true);}});
  return {request,activate,end};
 }
