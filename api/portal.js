@@ -1,6 +1,7 @@
 import {randomBytes,randomUUID} from 'node:crypto';
 import {db,storage,readPortalFile,loginDataAvailable} from '../server/db.mjs';
-import {hash,verify,digest,cleanText,url} from '../server/security.mjs';
+import {verify,digest,cleanText,url} from '../server/security.mjs';
+import {emailAddress,mailReady,sendInvite,forgotPassword,finishLink,accountAction} from '../server/account-mail.mjs';
 const fail=(message,status=400)=>{throw Object.assign(new Error(message),{status});};
 const safe=u=>({id:u.id,username:u.username,name:u.name,is_admin:u.is_admin,avatar:u.avatar});
 const id=v=>{if(!/^[0-9a-f-]{36}$/.test(v||''))fail('Identificador inválido.');return v;};
@@ -15,6 +16,11 @@ export default async function handler(req,res){
  if(!['GET','POST'].includes(method))fail('Método não permitido.',405);
  if(method==='POST'&&req.headers.origin&&new URL(req.headers.origin).host!==req.headers.host)fail('Origem inválida.',403);
  const b=req.body||{};
+ if(action==='forgot-password'||action==='account-confirm'){
+  if(method!=='POST')fail('Método não permitido.',405);
+  if([...q.keys()].some(k=>k!=='action'))fail('Envie os dados apenas no formulário.');
+  return res.status(action==='forgot-password'?202:200).json(action==='forgot-password'?await forgotPassword(req,b):await finishLink(req,b));
+ }
  if(action==='availability'){
   if(method!=='GET')fail('Método não permitido.',405);
   const available=await loginDataAvailable();
@@ -28,8 +34,10 @@ export default async function handler(req,res){
  // Establish the connection with a retryable read; never retry login writes.
  const [u]=await db('portal_users?username=eq.'+username);
  const limit=await db('rpc/portal_allow_login','POST',{p_key:digest(ip+':'+username)},{timeoutMs:15000});if(!limit)fail('Muitas tentativas. Aguarde 15 minutos.',429);
- if(!u||!verify(password,u.password_hash))fail('Usuário ou senha incorretos.',401);
- const token=randomBytes(32).toString('hex');await db('portal_sessions','POST',{token_hash:digest(token),user_id:u.id,expires_at:new Date(Date.now()+86400000).toISOString()},{timeoutMs:15000});
+ if(!u||u.invite_pending||!verify(password,u.password_hash))fail('Usuário ou senha incorretos.',401);
+ const token=randomBytes(32).toString('hex');
+ const opened=await db('rpc/portal_open_user_session','POST',{p_user:u.id,p_old_hash:u.password_hash,p_token_hash:digest(token)},{timeoutMs:15000});
+ if(opened!==true)fail('O acesso mudou. Entre novamente.',401);
  res.setHeader('Set-Cookie',`session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400${process.env.VERCEL?'; Secure':''}`);return res.json({user:safe(u)});
  }
  const token=(req.headers.cookie||'').match(/(?:^|;\s*)session=([a-f0-9]{64})(?=;|$)/)?.[1];if(!token)fail('Entre para continuar.',401);
@@ -37,7 +45,7 @@ export default async function handler(req,res){
  // A non-credential tag binds an open tab to its original session if a sibling tab switches accounts.
  const sessionTag=digest('rautefaq-ui:'+token),expectedTag=req.headers['x-portal-session'];
  if(expectedTag!==undefined&&expectedTag!==sessionTag)return res.status(401).json({code:'SESSION_CHANGED',error:'A sessão deste navegador mudou. Entre novamente.'});
- const [session]=await db('portal_sessions?select=user_id&token_hash=eq.'+tokenHash+'&expires_at=gt.'+encodeURIComponent(new Date().toISOString()));
+ const [session]=await db('portal_sessions?select=user_id,email_setup_required&token_hash=eq.'+tokenHash+'&expires_at=gt.'+encodeURIComponent(new Date().toISOString()));
  if(!session)return res.status(401).json({code:'SESSION_EXPIRED',error:'Sessão expirada. Entre novamente.'});
  // A detached session is only a revocation notice until its original expiry. It has no principal.
  if(session.user_id===null)return res.status(401).json({code:'SESSION_REVOKED',error:'Sessão encerrada.'});
@@ -57,10 +65,28 @@ export default async function handler(req,res){
   clearSessionCookie(res);return res.json({ok:true});
  }
  const [u]=await db('portal_users?id=eq.'+session.user_id);if(!u)fail('Usuário não encontrado.',401);
- if(action==='state'&&method==='GET'){
- const [items,settings]=await Promise.all([db('portal_items?or=(kind.neq.notes,owner_id.eq.'+u.id+')&order=created_at.desc'),db('portal_settings?id=eq.1')]);return res.json({user:safe(u),items,currentTax:settings[0]?.current_tax,sessionTag});
+ if(action==='password-change'||action==='email-link'){
+  if(method!=='POST')fail('Método não permitido.',405);
+  if(expectedTag!==sessionTag||[...q.keys()].some(k=>k!=='action'))fail('Reabra seu perfil antes de continuar.',403);
+  const result=await accountAction(action,req,b,u,tokenHash);
+  if(action==='password-change')clearSessionCookie(res);
+  return res.json(result);
  }
- if(action==='users'&&method==='GET'){admin(u);return res.json(await db('portal_users?select=id,username,name,is_admin,avatar&order=name'));}
+ const needsEmail=session.email_setup_required&&!u.email_verified_at,enabled=mailReady();
+ let pendingEmail=null;
+ if(!u.email_verified_at&&(action==='state'||(needsEmail&&!enabled))){
+  const [pending]=await db('portal_account_links?select=email&user_id=eq.'+u.id+'&purpose=eq.link&limit=1');
+  pendingEmail=pending?.email||null;
+ }
+ const emailSetup=needsEmail?(enabled?'required':pendingEmail?'pending':'collect'):null;
+ const restricted=emailSetup==='required'||emailSetup==='collect';
+ if(action==='state'&&method==='GET'){
+ const self={...safe(u),verifiedEmail:u.email_verified_at?u.email:null,pendingEmail};
+ if(restricted)return res.json({user:self,emailSetup,mailEnabled:enabled,items:[],sessionTag});
+ const [items,settings]=await Promise.all([db('portal_items?or=(kind.neq.notes,owner_id.eq.'+u.id+')&order=created_at.desc'),db('portal_settings?id=eq.1')]);return res.json({user:self,emailSetup,mailEnabled:enabled,items,currentTax:settings[0]?.current_tax,sessionTag});
+ }
+ if(restricted)fail(enabled?'Confirme seu e-mail antes de acessar a central.':'Vincule seu e-mail antes de acessar a central.',403);
+ if(action==='users'&&method==='GET'){admin(u);return res.json(await db('portal_users?select=id,username,name,is_admin,avatar,invite_pending&order=name'));}
  if(action==='file'&&method==='GET'){
  const path=q.get('path')||'',parts=path.split('/');
  if(!path||parts.some(p=>!p||p==='.'||p==='..'||/[\\\u0000-\u001f]/u.test(p)))fail('Arquivo não encontrado.',404);
@@ -96,10 +122,24 @@ export default async function handler(req,res){
  }
 
  if(action==='user-save'){
- admin(u);const username=cleanText(b.username,40).toLowerCase(),name=cleanText(b.name,100);if(!/^[a-z0-9_]{2,40}$/.test(username)||!name)fail('Nome ou usuário inválido.');
+ admin(u);
+ if(Object.keys(b).some(k=>!(b.id?['id','username','name']:['username','name','email']).includes(k)))fail('Somente o titular pode definir a senha ou vincular seu e-mail.',403);
+ const username=cleanText(b.username,40).toLowerCase(),name=cleanText(b.name,100);if(!/^[a-z0-9_]{2,40}$/.test(username)||!name)fail('Nome ou usuário inválido.');
  let old;if(b.id){[old]=await db('portal_users?id=eq.'+id(b.id));if(!old)fail('Usuário não encontrado.',404);if(old.is_admin&&username!==old.username)fail('O login dos administradores é fixo.');}
- if(!old&&['vitor','marcelo'].includes(username))fail('Login reservado.');const data={username,name};if(b.password)data.password_hash=hash(cleanText(b.password,128));if(!old&&!data.password_hash)fail('Informe a senha.');
- await db('portal_users'+(old?'?id=eq.'+old.id:''),old?'PATCH':'POST',data);if(old&&b.password)await db('portal_sessions?user_id=eq.'+old.id,'DELETE');return res.json({ok:true});
+ if(old){await db('portal_users?id=eq.'+old.id,'PATCH',{username,name});return res.json({ok:true,message:'Usuário atualizado.'});}
+ if(['vitor','marcelo'].includes(username))fail('Login reservado.');
+ const email=emailAddress(b.email);
+ const [duplicate]=await db('portal_users?select=id&or=(username.eq.'+username+',email.eq.'+encodeURIComponent(email)+')&limit=1');
+ if(duplicate)fail('Este usuário ou e-mail já está cadastrado.',409);
+ const [created]=await db('portal_users?select=id,email','POST',{username,name,email,invite_pending:true});
+ let delivery;try{delivery=await sendInvite(created);}catch{delivery={sent:false,message:'Usuário cadastrado. Não foi possível enviar o convite; use “Reenviar convite”.'};}
+ return res.status(201).json({ok:true,...delivery});
+ }
+ if(action==='invite-resend'){
+  admin(u);if(Object.keys(b).some(k=>k!=='id'))fail('O convite só pode ser reenviado ao endereço cadastrado.',403);
+  const [invited]=await db('portal_users?select=id,email,invite_pending&id=eq.'+id(b.id));
+  if(!invited?.invite_pending)fail('Não existe convite pendente para esta conta.',409);
+  return res.json(await sendInvite(invited));
  }
  if(action==='user-delete'){admin(u);const [old]=await db('portal_users?id=eq.'+id(b.id));if(!old||old.is_admin)fail('Os administradores iniciais não podem ser excluídos.');await db('portal_users?id=eq.'+old.id,'DELETE');return res.json({ok:true});}
  if(action==='upload'){

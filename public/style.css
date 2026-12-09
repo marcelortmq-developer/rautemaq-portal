@@ -144,3 +144,11 @@ aside{overflow-y:auto}input[type=file]{font-size:14px}.note-top{font-size:12px;l
 .session-notice p{margin:4px 0 0;color:var(--muted);font-size:14px}
 html[data-session-locked] :is(#app,#editor,#toast,#logout-confirm){visibility:hidden!important}
 #session-lock::backdrop{background:var(--bg,var(--light-bg,#E9EDF0))}
+.account-forgot{display:block;margin:12px auto}
+.account-onboarding{min-height:100svh;display:grid;place-items:center;padding:20px}
+.account-card{width:100%;max-width:460px;padding:clamp(20px,4vw,36px);border-radius:18px;background:var(--surface,#fff);border:1px solid var(--border,#c9d1d8);box-shadow:0 4px 16px #0001}
+.account-brand,.account-options{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.account-brand{margin-bottom:24px}.account-brand img{width:135px;height:auto;background:white;border-radius:8px;padding:6px}
+.account-card h1{margin:.35em 0}.account-card p,.profile-sessions p,.account-status{overflow-wrap:anywhere}
+.account-card form{display:grid;gap:14px;margin:18px 0}.account-options{margin-top:14px}
+.account-card input{width:100%}.account-status:empty{display:none}
