@@ -8,7 +8,7 @@ Requer Node.js 22 ou superior.
 
 1. Em um banco novo, execute `supabase/schema.sql` e depois `supabase/account-email.sql`, uma vez e nessa ordem. Em instalações existentes, aplique somente a migração incremental de e-mail se ela ainda não tiver sido aplicada.
 2. Copie `.env.example` para `.env` e configure as credenciais somente no servidor.
-3. Execute `npm run dev` e abra http://localhost:3000.
+3. Execute `npm ci` e depois `npm run dev`. Abra http://localhost:3000.
 
 As contas devem ser provisionadas pelo responsável pela implantação. Nenhuma senha ou credencial de produção está incluída neste repositório.
 
@@ -49,6 +49,14 @@ Em **Usuários → Novo usuário**, o administrador informa nome, login e e-mail
 
 No próximo login, contas anteriores informam seu e-mail e a senha atual. Só um endereço confirmado pode recuperar senha em **Esqueci minha senha**. Os links de vínculo e recuperação valem 30 minutos e são de uso único. Abrir o link não efetua a operação por si só: o titular precisa confirmar ou escolher uma senha.
 
-**Configurar o remetente:** verifique um domínio de envio no [Resend](https://resend.com/domains). Na [Vercel, variáveis do projeto](https://vercel.com/marcelodeveloper1/rautemaq-portal/settings/environment-variables), ambiente **Production**, configure `RESEND_API_KEY` com uma chave de envio e `RAUTEFAQ_EMAIL_FROM` com um endereço desse domínio (somente o endereço). Faça um novo deploy. `RAUTEFAQ_PUBLIC_ORIGIN` é opcional e por padrão usa `https://rautemaq.vercel.app`; nunca use o domínio de uma requisição recebida para montar links.
+### Enviar com Gmail, sem comprar domínio
+
+1. Use uma conta `@gmail.com` dedicada ao projeto. Ative a [verificação em duas etapas](https://myaccount.google.com/signinoptions/two-step-verification) e gere uma [senha de app](https://myaccount.google.com/apppasswords) chamada **Rautefaq**. [Ajuda do Google](https://support.google.com/accounts/answer/185833?hl=pt-BR).
+2. Nas [variáveis do projeto na Vercel](https://vercel.com/marcelodeveloper1/rautemaq-portal/settings/environment-variables), selecione **Production**. Salve `RAUTEFAQ_GMAIL_USER` com o endereço completo e `RAUTEFAQ_GMAIL_APP_PASSWORD` como segredo, com a senha de app de 16 caracteres. Não use a senha normal da conta. Não é preciso configurar o Resend, comprar um domínio ou mudar o endereço do portal.
+3. Em **Deployments**, faça **Redeploy** da versão atual de produção. Para conferir a entrega, entre na sua conta do portal e vincule um e-mail ao qual você tenha acesso. Abra o link recebido; depois, já com esse e-mail confirmado, você poderá testar **Esqueci minha senha**.
+
+O Gmail envia os convites, confirmações e recuperações, sujeito aos [limites de envio do Google](https://support.google.com/mail/answer/22839?hl=pt-BR). Os técnicos podem receber em qualquer provedor. Configurar apenas uma das variáveis do Gmail mantém o envio pendente; o portal nunca tenta outro provedor em caso de falha. Se a senha principal do Gmail mudar, gere uma nova senha de app, substitua o segredo na Vercel e faça outro deploy.
+
+**Alternativa com Resend:** deixe as duas variáveis do Gmail vazias, verifique um domínio no [Resend](https://resend.com/domains) e configure `RESEND_API_KEY` e `RAUTEFAQ_EMAIL_FROM` na Vercel. Faça um novo deploy. Em ambos os casos, `RAUTEFAQ_PUBLIC_ORIGIN` é opcional e por padrão usa `https://rautemaq.vercel.app`; nunca use o domínio de uma requisição recebida para montar links.
 
 Enquanto o remetente não estiver configurado, o portal pede o endereço no próximo login e o guarda como **pendente**. Contas existentes continuam após essa etapa; convites podem ser cadastrados, mas não ativados, e a recuperação por e-mail permanece indisponível. Depois de configurar o envio, use **Reenviar convite** para convites pendentes. Não publique chaves ou links de recuperação em logs ou no repositório.

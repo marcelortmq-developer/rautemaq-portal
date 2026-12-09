@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import handler from '../api/portal.js';
 import {digest,hash,verify} from '../server/security.mjs';
+import {mailReady,sendInvite} from '../server/account-mail.mjs';
 
 test('password ownership, account enrollment and invitations at the portal API',async t=>{
  process.env.SUPABASE_URL='https://data.invalid';process.env.SUPABASE_SERVICE_ROLE_KEY='test';
+ delete process.env.RAUTEFAQ_GMAIL_USER;delete process.env.RAUTEFAQ_GMAIL_APP_PASSWORD;
  delete process.env.RESEND_API_KEY;delete process.env.RAUTEFAQ_EMAIL_FROM;
  const id='11111111-1111-4111-8111-111111111111',other='22222222-2222-4222-8222-222222222222',cookie='a'.repeat(64);
  const me={id,name:'Admin',username:'marcelo',is_admin:true,password_hash:hash('old-password'),email_verified_at:null};
@@ -55,4 +57,26 @@ test('password ownership, account enrollment and invitations at the portal API',
  const invite=await call('user-save',{username:'tech',name:'Tech',email:'new@example.org'});
  assert.equal(invite.statusCode,201);assert.equal(invite.out.sent,true);assert.equal(created.invite_pending,true);
  assert.equal(created.password_hash,undefined);assert.equal(link.p_purpose,'invite');assert.deepEqual(mail.to,['new@example.org']);
+});
+
+test('dedicated Gmail delivers the invitation to its owner and never falls back to Resend',async t=>{
+ const {default:mailer}=await import('nodemailer');
+ process.env.SUPABASE_URL='https://data.invalid';process.env.SUPABASE_SERVICE_ROLE_KEY='test';
+ process.env.RESEND_API_KEY='unused';process.env.RAUTEFAQ_EMAIL_FROM='unused@example.org';
+ process.env.RAUTEFAQ_GMAIL_USER=' Test.Sender@gmail.com ';delete process.env.RAUTEFAQ_GMAIL_APP_PASSWORD;
+ const tech={id:'11111111-1111-4111-8111-111111111111',email:'technician@example.org'};
+ const requests=[];let issuedHash,message,options,accept=true;
+ t.mock.method(globalThis,'fetch',async(url,init)=>{
+  requests.push(url);assert.equal(url,'https://data.invalid/rest/v1/rpc/portal_issue_account_link');
+  issuedHash=JSON.parse(init.body).p_digest;return Response.json('issued');
+ });
+ t.mock.method(mailer,'createTransport',opts=>{options=opts;return {sendMail:async msg=>{
+  message=msg;return {accepted:accept?[msg.to.address]:[]};
+ }};});
+ assert.equal(mailReady(),false);assert.equal((await sendInvite(tech)).sent,false);assert.equal(requests.length,0);
+ process.env.RAUTEFAQ_GMAIL_APP_PASSWORD='abcd efgh ijkl mnop';assert.equal(mailReady(),true);
+ assert.equal((await sendInvite(tech)).sent,true);assert.equal(options.host,'smtp.gmail.com');assert.equal(options.secure,true);
+ assert.equal(message.from.address,'test.sender@gmail.com');assert.equal(message.to.address,tech.email);
+ assert.ok(message.signal instanceof AbortSignal);assert.equal(digest(message.text.match(/#conta=invite&codigo=([0-9a-f]{64})/)[1]),issuedHash);
+ accept=false;assert.equal((await sendInvite(tech)).sent,false);assert.equal(requests.length,2);
 });

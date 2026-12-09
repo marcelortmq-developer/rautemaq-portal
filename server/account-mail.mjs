@@ -18,9 +18,18 @@ function newHash(value){
  if(value!==value.trim())reject('Não use espaços no início ou no fim da senha.');
  return hash(value);
 }
-export function mailReady(){
- return Boolean(process.env.RESEND_API_KEY?.trim()&&addressPattern.test(process.env.RAUTEFAQ_EMAIL_FROM||''));
+function mailConfig(){
+ const gmail=(process.env.RAUTEFAQ_GMAIL_USER||'').trim().toLowerCase();
+ const pass=(process.env.RAUTEFAQ_GMAIL_APP_PASSWORD||'').trim().replace(/ /g,'');
+ // Setting either Gmail variable selects Gmail exclusively, even when incomplete.
+ if(gmail||pass){
+  if(!/^[a-z0-9]+(?:\.[a-z0-9]+)*@gmail\.com$/.test(gmail)||!/^[a-z0-9]{16}$/i.test(pass))return null;
+  return {provider:'gmail',from:gmail,secret:pass,timeout:8000};
+ }
+ const key=process.env.RESEND_API_KEY?.trim(),from=(process.env.RAUTEFAQ_EMAIL_FROM||'').trim();
+ return key&&addressPattern.test(from)?{provider:'resend',from,secret:key,timeout:5000}:null;
 }
+export function mailReady(){return Boolean(mailConfig());}
 const missingMail='O envio de e-mails ainda não foi configurado. Fale com o administrador da central.';
 const unavailableMail='O serviço de e-mail não confirmou o envio. Aguarde um minuto e tente novamente.';
 const publicNotice='Se este e-mail estiver confirmado em uma conta, você receberá as instruções para escolher uma nova senha.';
@@ -42,15 +51,25 @@ function emailMessage(purpose,token){
  }[purpose];
  return {subject:copy[0],text:copy[1]+'\n\n'+link+'\n\nO link vale por '+copy[2]+' e só pode ser usado uma vez. Se você não fez essa solicitação, ignore a mensagem.\n\nRautemaq • Central técnica'};
 }
-async function deliver(purpose,email,token){
+async function deliver(purpose,email,token,config=mailConfig()){
+ if(!config)return false;
  try{
+  const signal=AbortSignal.timeout(config.timeout),message=emailMessage(purpose,token);
+  if(config.provider==='gmail'){
+   // Only load SMTP on an actual send, never on login or session checks.
+   const {default:mailer}=await import('nodemailer');
+   const smtp=mailer.createTransport({host:'smtp.gmail.com',port:465,secure:true,tls:{minVersion:'TLSv1.2'},
+    auth:{user:config.from,pass:config.secret},disableFileAccess:true,disableUrlAccess:true});
+   const result=await smtp.sendMail({from:{name:'Rautefaq',address:config.from},to:{address:email,name:''},...message,signal});
+   return result.accepted?.includes(email)===true;
+  }
   const result=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'error',
-   headers:{Authorization:'Bearer '+process.env.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':digest(token)},
-   body:JSON.stringify({from:process.env.RAUTEFAQ_EMAIL_FROM,to:[email],...emailMessage(purpose,token)}),signal:AbortSignal.timeout(5000)});
+   headers:{Authorization:'Bearer '+config.secret,'Content-Type':'application/json','Idempotency-Key':digest(token)},
+   body:JSON.stringify({from:config.from,to:[email],...message}),signal});
   const accepted=result.ok&&typeof (await result.json()).id==='string';
   if(!accepted){await result.body?.cancel().catch(()=>{});console.error('Account email not accepted',{purpose,status:result.status});}
   return accepted;
- }catch{console.error('Account email transport unavailable',{purpose});return false;}
+ }catch{console.error('Account email transport unavailable',{purpose,provider:config.provider});return false;}
 }
 export async function sendInvite(user){
  if(!mailReady())return {sent:false,message:'Convite pendente. Configure o remetente e use “Reenviar convite”.'};
@@ -63,12 +82,12 @@ export async function sendInvite(user){
 export async function forgotPassword(req,body){
  only(body,['email']);const email=emailAddress(body.email);
  // Configuration and IP throttling apply equally to registered and unknown addresses.
- if(!mailReady())reject(missingMail,503);
+ const config=mailConfig();if(!config)reject(missingMail,503);
  if(!await limit('forgot-ip:'+ip(req)))reject('Muitas solicitações. Aguarde 15 minutos.',429);
  const allowed=await limit('forgot-address:'+email);
  const {status,token}=allowed?await issue('reset',email):{status:'limited'};
- // The provider has a 5s deadline; known and unknown addresses see the same response window.
- await Promise.all([new Promise(done=>setTimeout(done,5200)),status==='issued'?deliver('reset',email,token):null]);
+ // Keep the same public response window whether the address exists or not.
+ await Promise.all([new Promise(done=>setTimeout(done,config.timeout+200)),status==='issued'?deliver('reset',email,token,config):null]);
  return {message:publicNotice};
 }
 export async function finishLink(req,body){
