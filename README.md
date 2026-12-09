@@ -51,12 +51,16 @@ No próximo login, contas anteriores informam seu e-mail e a senha atual. Só um
 
 ### Enviar com Gmail, sem comprar domínio
 
+**Sem senha de app (recomendado):** siga o [guia de autorização do Gmail](docs/gmail-oauth.md). Só o dono da conta remetente autoriza o envio. O portal usa a API do Gmail com a permissão `gmail.send`; os técnicos não precisam ter Gmail nem entrar com o Google. A opção não exige mudanças no banco.
+
+**Alternativa se a sua conta já permite senhas de app:** deixe vazias as três variáveis `RAUTEFAQ_GOOGLE_*` e siga os passos abaixo.
+
 1. Use uma conta `@gmail.com` dedicada ao projeto. Ative a [verificação em duas etapas](https://myaccount.google.com/signinoptions/two-step-verification) e gere uma [senha de app](https://myaccount.google.com/apppasswords) chamada **Rautefaq**. [Ajuda do Google](https://support.google.com/accounts/answer/185833?hl=pt-BR).
 2. Nas [variáveis do projeto na Vercel](https://vercel.com/marcelodeveloper1/rautemaq-portal/settings/environment-variables), selecione **Production**. Salve `RAUTEFAQ_GMAIL_USER` com o endereço completo e `RAUTEFAQ_GMAIL_APP_PASSWORD` como segredo, com a senha de app de 16 caracteres. Não use a senha normal da conta. Não é preciso configurar o Resend, comprar um domínio ou mudar o endereço do portal.
 3. Em **Deployments**, faça **Redeploy** da versão atual de produção. Para conferir a entrega, entre na sua conta do portal e vincule um e-mail ao qual você tenha acesso. Abra o link recebido; depois, já com esse e-mail confirmado, você poderá testar **Esqueci minha senha**.
 
 O Gmail envia os convites, confirmações e recuperações, sujeito aos [limites de envio do Google](https://support.google.com/mail/answer/22839?hl=pt-BR). Os técnicos podem receber em qualquer provedor. Configurar apenas uma das variáveis do Gmail mantém o envio pendente; o portal nunca tenta outro provedor em caso de falha. Se a senha principal do Gmail mudar, gere uma nova senha de app, substitua o segredo na Vercel e faça outro deploy.
 
-**Alternativa com Resend:** deixe as duas variáveis do Gmail vazias, verifique um domínio no [Resend](https://resend.com/domains) e configure `RESEND_API_KEY` e `RAUTEFAQ_EMAIL_FROM` na Vercel. Faça um novo deploy. Em ambos os casos, `RAUTEFAQ_PUBLIC_ORIGIN` é opcional e por padrão usa `https://rautemaq.vercel.app`; nunca use o domínio de uma requisição recebida para montar links.
+**Alternativa com Resend:** deixe as variáveis de Gmail e OAuth vazias, verifique um domínio no [Resend](https://resend.com/domains) e configure `RESEND_API_KEY` e `RAUTEFAQ_EMAIL_FROM` na Vercel. Faça um novo deploy. Em todos os casos, `RAUTEFAQ_PUBLIC_ORIGIN` é opcional e por padrão usa `https://rautemaq.vercel.app`; nunca use o domínio de uma requisição recebida para montar links.
 
 Enquanto o remetente não estiver configurado, o portal pede o endereço no próximo login e o guarda como **pendente**. Contas existentes continuam após essa etapa; convites podem ser cadastrados, mas não ativados, e a recuperação por e-mail permanece indisponível. Depois de configurar o envio, use **Reenviar convite** para convites pendentes. Não publique chaves ou links de recuperação em logs ou no repositório.

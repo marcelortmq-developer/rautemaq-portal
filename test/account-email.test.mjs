@@ -4,6 +4,11 @@ import handler from '../api/portal.js';
 import {digest,hash,verify} from '../server/security.mjs';
 import {mailReady,sendInvite} from '../server/account-mail.mjs';
 
+// Test each sender independently even when a developer has local OAuth variables.
+test.beforeEach(()=>{
+ for(const key of ['CLIENT_ID','CLIENT_SECRET','REFRESH_TOKEN'])delete process.env['RAUTEFAQ_GOOGLE_'+key];
+});
+
 test('password ownership, account enrollment and invitations at the portal API',async t=>{
  process.env.SUPABASE_URL='https://data.invalid';process.env.SUPABASE_SERVICE_ROLE_KEY='test';
  delete process.env.RAUTEFAQ_GMAIL_USER;delete process.env.RAUTEFAQ_GMAIL_APP_PASSWORD;
@@ -79,4 +84,46 @@ test('dedicated Gmail delivers the invitation to its owner and never falls back 
  assert.equal(message.from.address,'test.sender@gmail.com');assert.equal(message.to.address,tech.email);
  assert.ok(message.signal instanceof AbortSignal);assert.equal(digest(message.text.match(/#conta=invite&codigo=([0-9a-f]{64})/)[1]),issuedHash);
  accept=false;assert.equal((await sendInvite(tech)).sent,false);assert.equal(requests.length,2);
+});
+
+test('OAuth uses Google send-only mail, keeps secrets out of messages and reports refusals',async t=>{
+ Object.assign(process.env,{
+  SUPABASE_URL:'https://data.invalid',SUPABASE_SERVICE_ROLE_KEY:'test',RAUTEFAQ_GMAIL_USER:'test.sender@gmail.com',
+  RAUTEFAQ_GMAIL_APP_PASSWORD:'abcdefghijklmnop',RAUTEFAQ_GOOGLE_CLIENT_ID:'test.apps.googleusercontent.com',
+  RESEND_API_KEY:'unused',RAUTEFAQ_EMAIL_FROM:'unused@example.org'
+ });
+ const tech={id:'11111111-1111-4111-8111-111111111111',email:'technician@example.org'};
+ const scope='https://www.googleapis.com/auth/gmail.send',requests=[];
+ let mode='ok',raw,storedDigest;
+ t.mock.method(console,'error',()=>{});
+ t.mock.method(globalThis,'fetch',async(url,init)=>{
+  const path=new URL(url).pathname;requests.push(path);
+  if(url==='https://data.invalid/rest/v1/rpc/portal_issue_account_link'){
+   storedDigest=JSON.parse(init.body).p_digest;return Response.json('issued');
+  }
+  assert.equal(init.redirect,'error');
+  if(url==='https://oauth2.googleapis.com/token'){
+   assert.equal(init.body.get('grant_type'),'refresh_token');assert.equal(init.body.get('refresh_token'),'test-refresh-token');
+   if(mode==='revoked')return Response.json({error:'invalid_grant'},{status:400});
+   return Response.json({access_token:'test-access-token',token_type:'Bearer',scope:mode==='wrong-scope'?'https://mail.google.com/':scope});
+  }
+  assert.equal(url,'https://gmail.googleapis.com/gmail/v1/users/me/messages/send');
+  assert.equal(init.headers.Authorization,'Bearer test-access-token');
+  raw=Buffer.from(JSON.parse(init.body).raw,'base64url').toString();
+  return mode==='refused'?Response.json({},{status:403}):Response.json({id:'accepted-by-google'});
+ });
+ assert.equal(mailReady(),false);assert.equal((await sendInvite(tech)).sent,false);assert.equal(requests.length,0);
+ process.env.RAUTEFAQ_GOOGLE_CLIENT_SECRET='test-client-secret';process.env.RAUTEFAQ_GOOGLE_REFRESH_TOKEN='test-refresh-token';
+ assert.equal(mailReady(),true);assert.equal((await sendInvite(tech)).sent,true);
+ assert.match(raw,/^To: technician@example\.org\r?$/m);assert.match(raw,/^From: Rautefaq <test\.sender@gmail\.com>\r?$/m);
+ assert.doesNotMatch(raw,/test-(?:client-secret|refresh-token|access-token)/);
+ const body=raw.slice(raw.indexOf('\r\n\r\n')+4);
+ const plain=/Content-Transfer-Encoding: base64/i.test(raw)?Buffer.from(body,'base64').toString():
+  body.replace(/=\r\n/g,'').replace(/=3D/gi,'=');
+ assert.equal(digest(plain.match(/#conta=invite&codigo=([0-9a-f]{64})/)[1]),storedDigest);
+ for(mode of ['revoked','wrong-scope','refused']){
+  requests.length=0;assert.equal((await sendInvite(tech)).sent,false);
+  assert.deepEqual(requests,['/rest/v1/rpc/portal_issue_account_link','/token',
+   ...(mode==='refused'?['/gmail/v1/users/me/messages/send']:[])]);
+ }
 });

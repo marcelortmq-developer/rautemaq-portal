@@ -20,10 +20,18 @@ function newHash(value){
 }
 function mailConfig(){
  const gmail=(process.env.RAUTEFAQ_GMAIL_USER||'').trim().toLowerCase();
+ const validGmail=/^[a-z0-9]+(?:\.[a-z0-9]+)*@gmail\.com$/.test(gmail);
+ const clientId=process.env.RAUTEFAQ_GOOGLE_CLIENT_ID?.trim();
+ const clientSecret=process.env.RAUTEFAQ_GOOGLE_CLIENT_SECRET?.trim();
+ const refreshToken=process.env.RAUTEFAQ_GOOGLE_REFRESH_TOKEN?.trim();
+ // A partially configured or revoked OAuth sender must never trigger an SMTP/Resend fallback.
+ if(clientId||clientSecret||refreshToken){
+  if(!validGmail||!clientId?.endsWith('.apps.googleusercontent.com')||!clientSecret||!refreshToken)return null;
+  return {provider:'gmail-api',from:gmail,clientId,clientSecret,refreshToken,timeout:8000};
+ }
  const pass=(process.env.RAUTEFAQ_GMAIL_APP_PASSWORD||'').trim().replace(/ /g,'');
- // Setting either Gmail variable selects Gmail exclusively, even when incomplete.
  if(gmail||pass){
-  if(!/^[a-z0-9]+(?:\.[a-z0-9]+)*@gmail\.com$/.test(gmail)||!/^[a-z0-9]{16}$/i.test(pass))return null;
+  if(!validGmail||!/^[a-z0-9]{16}$/i.test(pass))return null;
   return {provider:'gmail',from:gmail,secret:pass,timeout:8000};
  }
  const key=process.env.RESEND_API_KEY?.trim(),from=(process.env.RAUTEFAQ_EMAIL_FROM||'').trim();
@@ -55,6 +63,10 @@ async function deliver(purpose,email,token,config=mailConfig()){
  if(!config)return false;
  try{
   const signal=AbortSignal.timeout(config.timeout),message=emailMessage(purpose,token);
+  if(config.provider==='gmail-api'){
+   const {sendGoogleMail}=await import('./google-mail.mjs');
+   return await sendGoogleMail(config,email,message,signal);
+  }
   if(config.provider==='gmail'){
    // Only load SMTP on an actual send, never on login or session checks.
    const {default:mailer}=await import('nodemailer');
