@@ -156,3 +156,28 @@ html[data-session-locked] :is(#app,#editor,#toast,#logout-confirm){visibility:hi
 .account-card h1{margin:.35em 0}.account-card p,.profile-sessions p,.account-status{overflow-wrap:anywhere}
 .account-card form{display:grid;gap:14px;margin:18px 0}.account-options{margin-top:14px}
 .account-card input{width:100%}.account-status:empty{display:none}
+
+/* Credential fields use their own focus indicator; other controls keep the portal focus ring. */
+#login .input-icon{--login-accent:var(--accent,var(--light-accent,var(--green)));overflow:hidden;transition:border-color .2s}
+#login .input-icon:focus-within{border-color:var(--muted);box-shadow:none}
+#login .input-icon input:focus{outline:0;box-shadow:none}
+#login .input-icon:after{content:"";position:absolute;bottom:0;left:0;right:0;height:2px;background:var(--login-accent);transform:scaleX(0);opacity:0;transition:transform .28s,opacity .28s;pointer-events:none}
+#login .input-icon:focus-within:after{transform:scaleX(1);opacity:.85}
+/* Keep the existing 21px layout slot while centering the 39px artwork from the demo. */
+#login .login-field-art{display:flex;align-items:center;justify-content:center;flex:0 0 21px;height:21px;color:var(--muted);transition:color .2s;cursor:text}
+#login .input-icon:focus-within .login-field-art{color:var(--login-accent)}
+#login .login-field-art svg{width:39px;height:39px;overflow:visible}
+#login .head,#login .wave,#login .shackle,#login .lockbody,#login .spark{transform-box:fill-box;transform-origin:center}
+#login .wave,#login .spark{opacity:0}
+#login .play .head{animation:rf2-nod .7s ease-in-out}
+#login .play .wave{animation:rf2-wave .95s ease-in-out;transform-origin:bottom center}
+#login .play .shackle{animation:rf2-lock .72s ease-in-out}
+#login .play .lockbody{animation:rf2-click .72s ease-in-out}
+#login .play .spark{animation:rf2-spark .75s ease-out}
+@keyframes rf2-nod{0%,100%{transform:none}25%{transform:translateY(2px) rotate(9deg)}55%{transform:translateY(-2px) rotate(-8deg)}}
+@keyframes rf2-wave{0%{opacity:0;transform:rotate(-20deg) scale(.4)}20%{opacity:1;transform:rotate(-20deg)}35%{opacity:1;transform:rotate(20deg)}50%{opacity:1;transform:rotate(-20deg)}65%,80%{opacity:1;transform:rotate(15deg)}100%{opacity:0;transform:scale(.4)}}
+@keyframes rf2-lock{0%,38%{transform:translate(-3px,-5px) rotate(-25deg)}65%{transform:translateY(1px)}80%{transform:translateY(-1px)}100%{transform:none}}
+@keyframes rf2-click{0%,45%,100%{transform:none}65%{transform:scale(1.12,.9)}80%{transform:scale(.97,1.05)}}
+@keyframes rf2-spark{0%,45%,100%{opacity:0;transform:scale(.6)}68%{opacity:1;transform:scale(1.12)}}
+@media(prefers-reduced-motion:reduce){#login .input-icon,#login .input-icon *,#login .input-icon:after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+@media(forced-colors:active){#login .input-icon:after{background:Highlight;forced-color-adjust:none}}

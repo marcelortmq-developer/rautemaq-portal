@@ -46,11 +46,40 @@ const guard=createSessionGuard(reason=>{
 });
 async function api(action,data){if(demo)throw Error('A prévia é somente leitura. Conecte o Supabase para salvar.');return guard.request(action,data);}
 async function refresh(){const next=await api('state');guard.activate(next.sessionTag);state=next;render();}
+const loginFieldIcons = {
+ username: `<svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<circle class="head" cx="20" cy="13.5" r="5.3"/>
+<path d="M10 30v-2c0-10 20-10 20 0v2"/>
+<g class="wave" stroke-width="1.4"><path d="M28 26l3-7c.5-1 2-1 2 .5l-.5 3.5 2-5c.4-1 2-.7 2.1.3l-1 5 1.7-2.5c.7-.8 1.8-.1 1.5.9l-1 4.5c-.9 4-5 5-7.5 2.5Z"/><path d="M32 14l-1-2m6 3 2-2"/></g>
+</svg>`,
+ password: `<svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<path class="shackle" d="M14 18v-5.5a6 6 0 0 1 12 0V18"/>
+<g class="lockbody"><rect x="10.5" y="18" width="19" height="15" rx="3.5"/><circle cx="20" cy="24" r="1.7"/><path d="M20 26v3"/></g>
+<g class="spark" stroke-width="1.6"><path d="M31 8l3-3M34 13h4M9 8 6 5M6 13H2"/></g>
+</svg>`
+};
+
+function bindLoginFieldMotion(form){
+ for(const field of form.querySelectorAll('.input-icon')){
+  const input=field.querySelector('input');
+  const replay=()=>{
+   field.classList.remove('play');
+   void field.offsetWidth; // Restart the same keyframes even when the field is already focused.
+   field.classList.add('play');
+  };
+  // The wrapping label forwards clicks on the artwork to its input natively.
+  input.addEventListener('focus',replay);
+  input.addEventListener('click',replay);
+  input.addEventListener('blur',()=>field.classList.remove('play'));
+ }
+}
+
 function login(reason=''){
  const notice=reason==='all'?'<section class="session-notice" role="status"><strong>Sessão encerrada</strong><p>Sua conta foi desconectada deste dispositivo por uma solicitação de encerramento de todas as sessões. Entre novamente para continuar.</p></section>':'';
- $('#app').innerHTML=`<main class="login-page"><div class="login-card"><section class="login-form"><div class="login-theme">${themeButton()}</div>${themeLogo}<div class="login-title"><span class="eyebrow">CENTRAL TÉCNICA</span><h1>Bom ter você<br>por aqui.</h1><p>Seu próximo atendimento começa aqui.</p></div>${notice}<form id="login"><label>Usuário<div class="input-icon">${icon('users')}<input name="username" autocomplete="username" placeholder="Seu usuário" required maxlength="40"></div></label><label>Senha<div class="input-icon">${icon('lock')}<input name="password" type="password" autocomplete="current-password" placeholder="Sua senha" required maxlength="128"><button type="button" id="show-pass" class="text-button">Mostrar</button></div></label><p id="login-error" class="error" role="alert"></p><button class="primary full">Entrar ${icon('arrow')}</button></form><button class="preview-link" id="preview">Explorar prévia visual</button><small>Acesso exclusivo à equipe Rautemaq.</small></section><section class="login-art"><div class="orb orb-one"></div><div class="orb orb-two"></div><div class="art-top">RAUTEMAQ <span>CONEXÃO COM A SOLUÇÃO</span></div><div class="art-copy"><span class="pill">Feito para a nossa equipe</span><h2>Conhecimento<br>que conecta.<br><em>Suporte que resolve.</em></h2><p>Respostas, ferramentas e informações.<br>Tudo no mesmo lugar.</p></div><div class="art-bottom">CENTRAL DE SUPORTE INTERNO <span>01 — 06</span></div></section></div></main>`;
+ $('#app').innerHTML=`<main class="login-page"><div class="login-card"><section class="login-form"><div class="login-theme">${themeButton()}</div>${themeLogo}<div class="login-title"><span class="eyebrow">CENTRAL TÉCNICA</span><h1>Bom ter você<br>por aqui.</h1><p>Seu próximo atendimento começa aqui.</p></div>${notice}<form id="login"><label>Usuário<div class="input-icon"><span class="login-field-art">${loginFieldIcons.username}</span><input name="username" autocomplete="username" placeholder="Seu usuário" required maxlength="40"></div></label><label>Senha<div class="input-icon"><span class="login-field-art">${loginFieldIcons.password}</span><input name="password" type="password" autocomplete="current-password" placeholder="Sua senha" required maxlength="128"><button type="button" id="show-pass" class="text-button">Mostrar</button></div></label><p id="login-error" class="error" role="alert"></p><button class="primary full">Entrar ${icon('arrow')}</button></form><button class="preview-link" id="preview">Explorar prévia visual</button><small>Acesso exclusivo à equipe Rautemaq.</small></section><section class="login-art"><div class="orb orb-one"></div><div class="orb orb-two"></div><div class="art-top">RAUTEMAQ <span>CONEXÃO COM A SOLUÇÃO</span></div><div class="art-copy"><span class="pill">Feito para a nossa equipe</span><h2>Conhecimento<br>que conecta.<br><em>Suporte que resolve.</em></h2><p>Respostas, ferramentas e informações.<br>Tudo no mesmo lugar.</p></div><div class="art-bottom">CENTRAL DE SUPORTE INTERNO <span>01 — 06</span></div></section></div></main>`;
  $('#show-pass').onclick=()=>{const i=$('[name=password]');i.type=i.type==='password'?'text':'password';$('#show-pass').textContent=i.type==='password'?'Mostrar':'Ocultar';};
  const form=$('#login'),message=$('#login-error'),check=document.createElement('button');
+ bindLoginFieldMotion(form);
  const forgot=document.createElement('button');forgot.type='button';forgot.className='text-button account-forgot';forgot.textContent='Esqueci minha senha';forgot.onclick=()=>forgotDialog(modal);form.after(forgot);
  check.type='button';check.className='text-button';check.textContent='Verificar conexão';
  check.onclick=async()=>{
